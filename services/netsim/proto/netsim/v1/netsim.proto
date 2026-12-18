@@ -1,0 +1,101 @@
+syntax = "proto3";
+
+package netsim.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/noobyanjunhao/dispatch/services/netsim/gen/netsim/v1;netsimv1";
+
+// Simulator runs satellite network scenarios: nodes move, links come and go with line of
+// sight and range, and traffic is pushed over every live link each tick.
+service Simulator {
+  rpc CreateScenario(CreateScenarioRequest) returns (Scenario);
+  rpc GetScenario(GetScenarioRequest) returns (Scenario);
+  rpc ListScenarios(ListScenariosRequest) returns (ListScenariosResponse);
+  rpc DeleteScenario(DeleteScenarioRequest) returns (DeleteScenarioResponse);
+  rpc ListLinks(ListLinksRequest) returns (ListLinksResponse);
+  // Server stream of per-tick statistics and link up/down events.
+  rpc StreamTicks(StreamTicksRequest) returns (stream Tick);
+}
+
+message ScenarioConfig {
+  // "synthetic" (Walker-delta constellation) or "orbit-api" (live positions from orbit-api).
+  string source = 1;
+  int32 satellites = 2;
+  int32 planes = 3;
+  double altitude_km = 4;
+  double inclination_deg = 5;
+  int32 ground_stations = 6;
+  double max_isl_range_km = 7;
+  int32 max_isl_per_satellite = 8;
+  int32 max_links_per_ground_station = 9;
+  double min_elevation_deg = 10;
+  int32 tick_ms = 11;
+  double time_scale = 12;
+  int32 packets_per_link = 13;
+  int64 seed = 14;
+}
+
+message Stats {
+  int64 tick = 1;
+  double sim_time_s = 2;
+  int32 nodes = 3;
+  int32 active_links = 4;
+  int32 isl_links = 5;
+  int32 ground_links = 6;
+  int32 links_up = 7;
+  int32 links_down = 8;
+  int64 packets_sent = 9;
+  int64 packets_delivered = 10;
+  int64 packets_dropped = 11;
+  double mean_latency_ms = 12;
+  double tick_compute_ms = 13;
+}
+
+message Scenario {
+  string id = 1;
+  ScenarioConfig config = 2;
+  string state = 3;
+  Stats stats = 4;
+  google.protobuf.Timestamp created_at = 5;
+}
+
+message Link {
+  string a = 1;
+  string b = 2;
+  string kind = 3;
+  double distance_km = 4;
+  double latency_ms = 5;
+  double capacity_mbps = 6;
+  double loss_rate = 7;
+  int64 delivered = 8;
+  int64 dropped = 9;
+}
+
+message LinkEvent {
+  string a = 1;
+  string b = 2;
+  bool up = 3;
+}
+
+message Tick {
+  string scenario_id = 1;
+  Stats stats = 2;
+  repeated LinkEvent events = 3;
+  // Events beyond the per-tick cap that were not included.
+  int32 events_truncated = 4;
+}
+
+message CreateScenarioRequest { ScenarioConfig config = 1; }
+message GetScenarioRequest { string id = 1; }
+message ListScenariosRequest {}
+message ListScenariosResponse { repeated Scenario scenarios = 1; }
+message DeleteScenarioRequest { string id = 1; }
+message DeleteScenarioResponse {}
+message ListLinksRequest {
+  string id = 1;
+  int32 limit = 2;
+  string kind = 3;
+}
+message ListLinksResponse { repeated Link links = 1; int32 total = 2; }
+message StreamTicksRequest { string id = 1; }

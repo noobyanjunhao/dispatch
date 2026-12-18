@@ -1,0 +1,101 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: orbit-api
+data:
+  DB_URL: jdbc:postgresql://postgres:5432/orbit?reWriteBatchedInserts=true
+  DB_POOL_SIZE: "10"
+  REDIS_HOST: redis
+  REFRESH_INTERVAL: 30s
+  # Loaded once on first start if the catalogue is empty. Needs outbound internet from the pod;
+  # otherwise use scripts/load-tle.sh.
+  TLE_SOURCE_URL: https://celestrak.org/NORAD/elements/gp.php?GROUP=active&FORMAT=tle
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: orbit-api
+  labels: {app: orbit-api}
+spec:
+  selector: {app: orbit-api}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orbit-api
+  labels: {app: orbit-api}
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: orbit-api}
+  strategy:
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  template:
+    metadata:
+      labels: {app: orbit-api}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: /actuator/prometheus
+    spec:
+      # Don't inject docker-link style vars (e.g. REDIS_PORT=tcp://...) that clash with app config.
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      initContainers:
+        # Wait for the database so the app doesn't crash-loop on first deploy.
+        - name: wait-for-postgres
+          image: postgis/postgis:16-3.4-alpine
+          command: ["sh", "-c", "until pg_isready -h postgres -p 5432 -U orbit -d orbit; do echo waiting for postgres; sleep 2; done"]
+          resources:
+            limits: {memory: 64Mi}
+      containers:
+        - name: orbit-api
+          image: dispatch/orbit-api:dev
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          envFrom:
+            - configMapRef: {name: orbit-api}
+          env:
+            - name: DB_USER
+              valueFrom: {secretKeyRef: {name: orbit-db, key: username}}
+            - name: DB_PASSWORD
+              valueFrom: {secretKeyRef: {name: orbit-db, key: password}}
+          startupProbe:
+            httpGet: {path: /actuator/health/liveness, port: http}
+            periodSeconds: 3
+            failureThreshold: 40
+          livenessProbe:
+            httpGet: {path: /actuator/health/liveness, port: http}
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: {path: /actuator/health/readiness, port: http}
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 250m, memory: 384Mi}
+            limits: {memory: 768Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: orbit-api
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app: orbit-api}

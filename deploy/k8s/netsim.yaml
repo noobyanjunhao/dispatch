@@ -1,0 +1,70 @@
+# Scenarios live in memory in the process that created them, so netsim runs as a single
+# replica; scaling out would need sticky routing or shared scenario state.
+apiVersion: v1
+kind: Service
+metadata:
+  name: netsim
+  labels: {app: netsim}
+spec:
+  selector: {app: netsim}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+    - name: grpc
+      port: 9090
+      targetPort: grpc
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: netsim
+  labels: {app: netsim}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: {app: netsim}
+  template:
+    metadata:
+      labels: {app: netsim}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: /metrics
+    spec:
+      # Don't inject docker-link style vars (e.g. REDIS_PORT=tcp://...) that clash with app config.
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+      terminationGracePeriodSeconds: 20
+      containers:
+        - name: netsim
+          image: dispatch/netsim:dev
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+            - name: grpc
+              containerPort: 9090
+          env:
+            - name: ORBIT_API_URL
+              value: http://orbit-api:8080
+            - name: AUTOSTART_SCENARIO
+              value: "true"
+            - name: MAX_SCENARIOS
+              value: "4"
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 5
+          livenessProbe:
+            grpc: {port: 9090}
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 500m, memory: 128Mi}
+            limits: {memory: 1Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true

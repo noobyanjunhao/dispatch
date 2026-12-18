@@ -1,0 +1,6 @@
+services/orbit-api/target/
+services/netsim/bin/
+*.test
+.idea/
+*.iml
+.DS_Store

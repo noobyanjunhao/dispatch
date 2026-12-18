@@ -1,0 +1,20 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: dispatch
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: dispatch
+resources:
+  - namespace.yaml
+  - postgres.yaml
+  - redis.yaml
+  - orbit-api.yaml
+  - netsim.yaml
+secretGenerator:
+  # Local development credentials only. For a real cluster, create this Secret out of band.
+  - name: orbit-db
+    literals:
+      - username=orbit
+      - password=orbit-local-dev
+generatorOptions:
+  disableNameSuffixHash: true

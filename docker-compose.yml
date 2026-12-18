@@ -1,0 +1,42 @@
+# Run everything without Kubernetes: docker compose up --build
+services:
+  postgres:
+    image: postgis/postgis:16-3.4-alpine
+    environment:
+      POSTGRES_DB: orbit
+      POSTGRES_USER: orbit
+      POSTGRES_PASSWORD: orbit-local-dev
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U orbit -d orbit"]
+      interval: 5s
+      retries: 20
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7-alpine
+    command: ["--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru", "--save", ""]
+
+  orbit-api:
+    build: services/orbit-api
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/orbit?reWriteBatchedInserts=true
+      DB_USER: orbit
+      DB_PASSWORD: orbit-local-dev
+      REDIS_HOST: redis
+      TLE_SOURCE_URL: https://celestrak.org/NORAD/elements/gp.php?GROUP=active&FORMAT=tle
+    ports: ["8080:8080"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_started}
+
+  netsim:
+    build: services/netsim
+    environment:
+      ORBIT_API_URL: http://orbit-api:8080
+      AUTOSTART_SCENARIO: "true"
+    ports: ["8090:8080", "9090:9090"]
+    depends_on: [orbit-api]
+
+volumes:
+  pgdata:

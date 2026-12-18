@@ -2,5 +2,9 @@
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
 name: dispatch
+# If cluster DNS fails because the host kernel lacks the iptables "statistic" match module,
+# uncomment this (see README, "If the cluster doesn't come up"):
+# networking:
+#   kubeProxyMode: nftables
 nodes:
   - role: control-plane

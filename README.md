@@ -51,7 +51,12 @@ make kind-down   # delete the cluster
 ```
 
 orbit-api also tries to load TLEs by itself on first start (`TLE_SOURCE_URL` in the ConfigMap).
-That needs internet access from the pod; `make load-tle` works either way.
+That needs internet access from the pod. Only one replica downloads: the load runs under a
+Postgres advisory lock, and a replica that can't get the lock, or finds the catalogue already
+filled, skips. `make load-tle` works either way and does nothing if the catalogue is already
+loaded (`FORCE=1` downloads anyway). CelesTrak refuses repeat downloads of the same group
+within about two hours with HTTP 403; to reload in that window, pass a saved copy with
+`TLE_FILE=path/to/file.tle scripts/load-tle.sh`.
 
 To poke at it by hand:
 
@@ -104,6 +109,26 @@ Problems found while bringing this up, and their fixes:
   and `runAsUser` in the pod spec.
 - **`pg_isready` printing `no attempt`** in the init container: with no `-U`, it falls back to
   the OS user name, and UID 10001 has none in that image. Fix: pass `-U orbit -d orbit`.
+
+### If the cluster doesn't come up
+
+These came up on some hosts. They are host network problems, not problems in the manifests.
+
+- **Pods stuck in `ImagePullBackOff` / pulls time out from the kind node, while `docker pull`
+  works on the host.** Look for an older iptables setup whose `FORWARD` rules only allow
+  Docker's default bridge (`docker0`). kind creates its own bridge (`br-…`, network `kind`), so
+  its traffic gets dropped. Add matching forward and NAT (masquerade) rules for the kind
+  bridge's subnet (`docker network inspect kind`). Or load the images from the host with
+  `docker save --platform linux/amd64 <image> -o img.tar && kind load image-archive img.tar`.
+- **Cluster DNS doesn't work (orbit-api's init container waits for `postgres` forever, though
+  the Postgres pod IP answers).** Check `kubectl -n kube-system logs -l k8s-app=kube-proxy`. If
+  it can't install rules because the kernel lacks the iptables `statistic` match module,
+  switch kube-proxy to nftables mode. Add this to `deploy/kind/cluster.yaml` and recreate the
+  cluster:
+  ```yaml
+  networking:
+    kubeProxyMode: nftables
+  ```
 
 ## orbit-api
 
@@ -231,5 +256,6 @@ docker-compose.yml    the same stack without Kubernetes
 
 Orbital elements come from [CelesTrak](https://celestrak.org/) GP data. Nothing is bundled in
 the repo; it's downloaded at load time. CelesTrak asks clients not to download the same data
-more than once every couple of hours, so orbit-api only fetches it automatically when its
-catalogue is empty.
+more than once every couple of hours and enforces it with HTTP 403, so orbit-api fetches it
+automatically only when the catalogue is empty, from one replica, and `scripts/load-tle.sh`
+skips the download when data is already loaded.
